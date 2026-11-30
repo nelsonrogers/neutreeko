@@ -68,7 +68,12 @@ neutreeko/
 ├── assets/
 │   └── weights.npz       # Pre-trained DQN weights (numpy format, WASM-safe)
 │
+├── solver/
+│   ├── tablebase.py      # Exact retrograde solver: win/draw/loss + distance for every position
+│   └── evaluate.py       # Grades any agent against the solver
+│
 ├── tests/
+│   ├── test_solver.py    # Solver correctness (opening is a draw, Bellman consistency, …)
 │   ├── test_board.py     # 47 unit tests for Board (moves, wins, encoding, …)
 │   ├── test_minimax.py   # 14 tests for alpha-beta correctness and heuristic
 │   └── test_dqn_agent.py # 20 tests for DQN init, forward pass, and move legality
@@ -182,6 +187,32 @@ Output: Q-value for each of 24 actions
   └─ 3 pieces × 8 directions
      Illegal actions masked to -∞ before argmax
 ```
+
+---
+
+## Exact solver (judge and teacher)
+
+Neutreeko is small enough to solve completely. `solver/tablebase.py` runs a retrograde analysis over all 3,542,000 positions (3 cells for the side to move × 3 of the remaining 22 for the opponent) and stores, for each one, whether the side to move wins, draws or loses with perfect play, and in how many plies.
+
+```bash
+python -m solver.tablebase          # writes assets/tablebase.npz (~15 s, ~200 MB peak RAM, 2 MB file)
+```
+
+The table is also built automatically the first time it is needed. Results:
+
+- The opening is a **draw**, but only 2 of the 14 first moves keep it (pawn 1 → R or pawn 2 → L for player 1; the mirror moves for player 2). Every other first move loses against perfect play.
+- 2.47 M positions are wins for the side to move, 0.89 M losses, 0.10 M draws. The longest forced win takes 51 plies.
+
+**Judge.** Grade any agent against the solver:
+
+```bash
+python -m solver.evaluate dqn minimax:1 minimax:2 random perfect
+python -m solver.evaluate pth:training/checkpoints/dqn_60000.pth   # needs torch
+```
+
+It samples won, drawn and lost positions reachable from the opening and reports how often the agent keeps a win, keeps a draw, finds the fastest win and the slowest loss, then plays games against a perfect opponent that picks randomly among its best moves. A perfect agent draws every game.
+
+**Teacher.** `Tablebase.probe(board, player)`, `move_outcomes(board, player)` and `action_targets(board, player)` give exact values per position and per action (a 24-vector aligned with the DQN's action space), usable as supervised targets.
 
 ---
 

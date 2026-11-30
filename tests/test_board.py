@@ -344,18 +344,37 @@ class TestActionIndexing(unittest.TestCase):
         self.board = Board()
 
     def test_action_to_move_p1_first(self):
-        pawn_id, direction = Board.action_to_move(0, 1)
+        pawn_id, direction = self.board.action_to_move(0, 1)
         self.assertEqual(pawn_id, P1_PAWNS[0])
         self.assertEqual(direction, DIR_NAMES[0])
 
     def test_action_to_move_p1_last(self):
-        pawn_id, direction = Board.action_to_move(23, 1)
+        pawn_id, direction = self.board.action_to_move(23, 1)
         self.assertEqual(pawn_id, P1_PAWNS[2])
         self.assertEqual(direction, DIR_NAMES[7])
 
     def test_action_to_move_p2(self):
-        pawn_id, _ = Board.action_to_move(0, 2)
+        pawn_id, _ = self.board.action_to_move(0, 2)
         self.assertEqual(pawn_id, P2_PAWNS[0])
+
+    def test_action_slots_follow_board_position(self):
+        # Move pawn 3 (row 3) to the top row: it becomes slot 0.
+        b = make_board([
+            [3, 1, 0, 2, 0],
+            [0, 0, 4, 0, 0],
+            [0, 0, 0, 0, 0],
+            [0, 0, 0, 0, 0],
+            [0, 5, 0, 6, 0],
+        ])
+        self.assertEqual(b.ordered_pawns(1), [3, 1, 2])
+        self.assertEqual(b.action_to_move(0, 1)[0], 3)
+        self.assertEqual(b.action_to_move(8, 1)[0], 1)
+
+    def test_move_to_action_roundtrip(self):
+        for player in (1, 2):
+            for a in np.flatnonzero(self.board.legal_action_mask(player)):
+                pid, d = self.board.action_to_move(a, player)
+                self.assertEqual(self.board.move_to_action(pid, d, player), a)
 
     def test_legal_action_mask_length(self):
         mask = self.board.legal_action_mask(1)
@@ -370,9 +389,7 @@ class TestActionIndexing(unittest.TestCase):
         moves = self.board.get_legal_moves(1)
         mask = self.board.legal_action_mask(1)
         for pawn_id, direction, _, _ in moves:
-            pawn_idx = list(P1_PAWNS).index(pawn_id)
-            dir_idx = DIR_NAMES.index(direction)
-            action = pawn_idx * 8 + dir_idx
+            action = self.board.move_to_action(pawn_id, direction, 1)
             self.assertTrue(mask[action],
                             f"action {action} ({pawn_id},{direction}) not in mask")
 

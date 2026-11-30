@@ -154,27 +154,36 @@ class Board:
     # Action index helpers (for DQN)
     # ------------------------------------------------------------------
 
-    @staticmethod
-    def action_to_move(action_idx, player):
+    # Pawn slots are ordered by board position (row-major), not by pawn ID.
+    # The encoding only shows *where* a player's pawns are, not which ID each
+    # one carries, so an action has to name a pawn by something the network
+    # can see. "The k-th own pawn in reading order" is observable; "pawn #2"
+    # is not.
+
+    def ordered_pawns(self, player):
+        """Return the player's pawn IDs sorted by (row, col)."""
+        return sorted(self.pawns_of(player), key=self.find_pawn)
+
+    def action_to_move(self, action_idx, player):
         """
         Convert flat action index (0-23) to (pawn_id, direction).
-        Actions: pawn_index * 8 + direction_index
-        pawn_index 0,1,2 maps to player's pawns in order.
+        Actions: slot * 8 + direction_index, where slot 0, 1, 2 is the
+        player's first, second, third pawn in row-major board order.
         """
-        pawns = list(P1_PAWNS) if player == 1 else list(P2_PAWNS)
-        pawn_idx = action_idx // 8
-        dir_idx = action_idx % 8
-        return pawns[pawn_idx], DIR_NAMES[dir_idx]
+        slot, dir_idx = divmod(int(action_idx), 8)
+        return self.ordered_pawns(player)[slot], DIR_NAMES[dir_idx]
+
+    def move_to_action(self, pawn_id, direction, player):
+        """Inverse of action_to_move."""
+        slot = self.ordered_pawns(player).index(pawn_id)
+        return slot * 8 + DIR_NAMES.index(direction)
 
     def legal_action_mask(self, player):
         """Return boolean array of length 24: True where action is legal."""
         mask = np.zeros(NUM_ACTIONS, dtype=bool)
-        legal = self.get_legal_moves(player)
-        pawns = list(P1_PAWNS) if player == 1 else list(P2_PAWNS)
-        for pawn_id, direction, _, _ in legal:
-            pawn_idx = pawns.index(pawn_id)
-            dir_idx = DIR_NAMES.index(direction)
-            mask[pawn_idx * 8 + dir_idx] = True
+        pawns = self.ordered_pawns(player)
+        for pawn_id, direction, _, _ in self.get_legal_moves(player):
+            mask[pawns.index(pawn_id) * 8 + DIR_NAMES.index(direction)] = True
         return mask
 
     def __repr__(self):

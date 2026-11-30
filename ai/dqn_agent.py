@@ -69,4 +69,4 @@ class DQNAgent:
         q_values[~mask] = -np.inf
 
         action = int(np.argmax(q_values))
-        return Board.action_to_move(action, player)
+        return board.action_to_move(action, player)

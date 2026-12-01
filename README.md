@@ -58,7 +58,11 @@ neutreeko/
 │
 ├── training/
 │   ├── model.py          # PyTorch DQN model definition (75 → 128 → 64 → 24)
-│   ├── train_dqn.py      # Self-play Double DQN training loop, 20 k episodes
+│   ├── train_dqn.py      # Self-play Double DQN (negamax target), 20 k episodes
+│   ├── symmetry.py       # The 8 board symmetries, used for data augmentation
+│   ├── arena.py          # Match play: random openings, minimax opponents
+│   ├── evaluate.py       # Score a model vs minimax depths 1–4 (or another model)
+│   ├── find_peak.py      # Rank all checkpoints on the same minimax ladder
 │   └── export_weights.py # Converts .pth checkpoint → assets/weights.npz
 │
 ├── ui/
@@ -71,7 +75,9 @@ neutreeko/
 ├── tests/
 │   ├── test_board.py     # 47 unit tests for Board (moves, wins, encoding, …)
 │   ├── test_minimax.py   # 14 tests for alpha-beta correctness and heuristic
-│   └── test_dqn_agent.py # 20 tests for DQN init, forward pass, and move legality
+│   ├── test_dqn_agent.py # 20 tests for DQN init, forward pass, and move legality
+│   ├── test_symmetry.py  # Symmetries commute with encoding, masks and moves
+│   └── test_train_dqn.py # Negamax target (skipped without torch)
 │
 ├── main.py               # Async game loop — Pygbag/WebAssembly compatible
 ├── requirements.txt
@@ -136,7 +142,9 @@ python -m training.train_dqn --resume training/checkpoints/dqn_20000.pth
 python -m training.train_dqn --resume training/checkpoints/dqn_20000.pth --episodes 40000
 ```
 
-Runs self-play Double DQN with experience replay. Training takes roughly **15–30 minutes on CPU** per 20 000 episodes; significantly less on GPU.
+Runs self-play Double DQN with experience replay. One network plays both sides, always seeing the board from the side to move. Because the position after a move belongs to the opponent, the learning target is **negamax**: `y = r − γ · Q(s′, best legal reply)`, where `s′` is encoded from the opponent's view and the reply is chosen among the opponent's legal moves. Every sampled transition is also rotated or mirrored by one of the board's 8 symmetries, which gives 8× more training data for free. Reward is +1 for the winning move and 0 otherwise; the old heuristic shaping is off by default (`--shape-scale` turns it back on).
+
+Every 5 000 episodes the current net plays minimax depths 1 and 2 on fixed random openings; the best-scoring checkpoint is copied to `training/checkpoints/dqn_best.pth` and that is what gets exported at the end.
 
 Checkpoints are saved every 5 000 episodes to `training/checkpoints/` and are named by **absolute** episode count, so resumed runs produce new files rather than overwriting old ones (e.g. `dqn_20000.pth` → `dqn_25000.pth` → …).
 
@@ -149,15 +157,33 @@ Key hyper-parameters (edit at the top of [training/train_dqn.py](training/train_
 | Parameter        | Default | Description |
 |------------------|---------|-------------|
 | `EPISODES`       | 20 000  | Total self-play games |
-| `BATCH_SIZE`     | 64      | SGD mini-batch size |
+| `BATCH_SIZE`     | 128     | SGD mini-batch size |
 | `GAMMA`          | 0.99    | Discount factor |
-| `LR`             | 1e-3    | Adam learning rate |
-| `REPLAY_CAPACITY`| 50 000  | Experience replay buffer size |
+| `LR`             | 5e-4    | Adam learning rate |
+| `REPLAY_CAPACITY`| 200 000 | Experience replay buffer size |
 | `EPS_START/END`  | 1.0/0.05| Epsilon-greedy exploration range |
-| `EPS_DECAY`      | 10 000  | Steps to decay epsilon (exponential) |
-| `TARGET_SYNC`    | 500     | Steps between target-network syncs |
+| `EPS_DECAY`      | 100 000 | Steps to decay epsilon (exponential, `--eps-decay`) |
+| `TARGET_SYNC`    | 2 000   | Steps between target-network syncs |
+| `TRAIN_EVERY`    | 2       | Environment steps per gradient step |
+| `AUGMENT`        | True    | Random board symmetry per sample (`--no-augment`) |
+| `SHAPE_SCALE`    | 0.0     | Heuristic reward shaping (`--shape-scale`) |
 
-### 2. Export weights
+### 2. Evaluate
+
+```bash
+# Score a model against minimax depths 1–4 on 50 random openings (100 games per depth)
+python -m training.evaluate assets/weights.npz
+
+# Rank every checkpoint on the same ladder and openings
+python -m training.find_peak --depths 1,2,3
+
+# Head-to-head between two models
+python -m training.evaluate ckpt_a.pth --vs ckpt_b.pth --depths ""
+```
+
+Greedy DQN play is deterministic, so every game starts from a random opening (4 random plies by default) and each opening is played twice with colours swapped. Score = (wins + draws/2) / games.
+
+### 3. Export weights
 
 At the end of training `assets/weights.npz` is exported automatically. To export a specific checkpoint manually:
 
@@ -179,7 +205,8 @@ Linear(128 → 64) → ReLU
 Linear(64 → 24)
 
 Output: Q-value for each of 24 actions
-  └─ 3 pieces × 8 directions
+  └─ 3 pieces × 8 directions; pieces are numbered by board position
+     (row-major), since the encoding shows where pieces are, not their IDs
      Illegal actions masked to -∞ before argmax
 ```
 
